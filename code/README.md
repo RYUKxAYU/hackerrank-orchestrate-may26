@@ -54,8 +54,8 @@ Ticket (issue, subject, company)
 2. Add your Gemini API key to the repository root `.env` file (or export it as an environment variable):
    ```env
    GEMINI_API_KEY=your_gemini_api_key_here
-   # Optional: defaults to gemini-2.5-flash
-   GEMINI_MODEL=gemini-2.5-flash
+   # Optional: defaults to gemini-3.5-flash-lite
+   GEMINI_MODEL=gemini-3.5-flash-lite
    ```
    Never commit `.env` or hardcode API keys.
 

@@ -167,6 +167,9 @@ class HybridRetriever:
         bm25_rank = {pos: rank + 1 for rank, pos in enumerate(bm25_order)}
         tfidf_rank = {pos: rank + 1 for rank, pos in enumerate(tfidf_order)}
 
+        query_lower = query.lower()
+        wants_release_notes = "release note" in query_lower or "what's new" in query_lower
+
         fused: List[tuple[float, float, float, int]] = []
         for pos, chunk_idx in enumerate(candidate_indices):
             b_score = float(bm25_scores[pos])
@@ -180,6 +183,10 @@ class HybridRetriever:
             )
             # Slight bonus for strong cosine similarity so exact title/phrase matches lead
             rrf += 0.015 * t_score
+            # Down-weight release-notes changelogs unless the user explicitly asks for them
+            chunk = self.chunks[chunk_idx]
+            if not wants_release_notes and "release-notes" in chunk.rel_path.lower():
+                rrf *= 0.72
             fused.append((rrf, b_score, t_score, chunk_idx))
 
         fused.sort(key=lambda item: (-item[0], item[3]))

@@ -24,7 +24,7 @@ STRICT GROUNDING & SAFETY RULES:
 
 DECISION POLICY:
 - `status`:
-  - `"replied"`: Use when the retrieved corpus directly answers the customer's question with clear, safe steps/policy, OR when the ticket is clearly out-of-scope / non-actionable trivia (reply politely that it is out of scope, `request_type="invalid"`).
+  - `"replied"`: Use when the retrieved corpus directly answers the customer's question with clear, safe steps/policy — including when the corpus provides complete self-service emergency/reporting instructions or official phone numbers (e.g., lost/stolen card, stolen traveller's cheques, bug bounty reporting instructions, or how to dispute a charge) — OR when the ticket is clearly out-of-scope / non-actionable trivia (reply politely that it is out of scope, `request_type="invalid"`).
   - `"escalated"`: Use when ANY of the following apply:
     * Widespread platform outage or critical service failure (site down, all requests failing, feature completely down, submissions broken across challenges) -> `request_type="bug"`.
     * Account-specific action the agent cannot perform (processing refunds, checking a specific order/payment ID, pausing a subscription, manually changing a certificate name, restoring workspace access without admin authorization, overturning recruiter/grading decisions, rescheduling a company's assessment on behalf of a candidate if not self-service, filling out an enterprise InfoSec questionnaire).

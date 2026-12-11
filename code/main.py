@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -62,8 +63,9 @@ def run_batch(
     data_dir: Path,
     model: str | None = None,
     top_k: int = 6,
+    delay: float = 0.5,
 ) -> None:
-    """Process all rows in input_path and write predictions to output_path."""
+    """Process all rows in input_path and write predictions incrementally to output_path."""
     rows = _read_csv_rows(input_path)
     console.print(f"[bold cyan]Loading corpus[/bold cyan] from {data_dir}...")
     chunks = load_corpus(data_dir)
@@ -77,22 +79,27 @@ def run_batch(
     status_counts: Counter[str] = Counter()
     type_counts: Counter[str] = Counter()
 
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TaskProgressColumn(),
-            console=console,
-        ) as progress:
-            task = progress.add_task(f"Triaging {len(rows)} tickets ({client.model})...", total=len(rows))
-            for idx, row in enumerate(rows, start=1):
-                ticket, lower_map = _row_to_ticket(row)
-                decision = agent.triage(ticket)
-                status_counts[decision.status.value] += 1
-                type_counts[decision.request_type.value] += 1
-                results.append(
-                    {
+        with output_path.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=OUTPUT_COLUMNS)
+            writer.writeheader()
+            handle.flush()
+
+            with Progress(
+                SpinnerColumn(),
+                TextColumn("[progress.description]{task.description}"),
+                BarColumn(),
+                TaskProgressColumn(),
+                console=console,
+            ) as progress:
+                task = progress.add_task(f"Triaging {len(rows)} tickets ({client.model})...", total=len(rows))
+                for idx, row in enumerate(rows, start=1):
+                    ticket, lower_map = _row_to_ticket(row)
+                    decision = agent.triage(ticket)
+                    status_counts[decision.status.value] += 1
+                    type_counts[decision.request_type.value] += 1
+                    record = {
                         "issue": lower_map.get("issue", ""),
                         "subject": lower_map.get("subject", ""),
                         "company": lower_map.get("company", ""),
@@ -102,16 +109,14 @@ def run_batch(
                         "request_type": decision.request_type.value,
                         "justification": decision.justification,
                     }
-                )
-                progress.advance(task)
+                    results.append(record)
+                    writer.writerow(record)
+                    handle.flush()
+                    progress.advance(task)
+                    if delay > 0 and idx < len(rows):
+                        time.sleep(delay)
     finally:
         client.close()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=OUTPUT_COLUMNS)
-        writer.writeheader()
-        writer.writerows(results)
 
     summary = Table(title=f"Triage Summary ({len(results)} tickets)")
     summary.add_column("Dimension", style="cyan")

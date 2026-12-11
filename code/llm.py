@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 
 import httpx
 from dotenv import load_dotenv
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.1-flash-lite"]
+RETRY_DELAY_RE = re.compile(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"')
 
 TRIAGE_RESPONSE_SCHEMA: Dict[str, Any] = {
     "type": "OBJECT",
@@ -83,31 +86,54 @@ class GeminiClient:
     def close(self) -> None:
         self._client.close()
 
+    def _candidate_models(self) -> List[str]:
+        ordered = [self.model]
+        for fallback in FALLBACK_GEMINI_MODELS:
+            if fallback not in ordered:
+                ordered.append(fallback)
+        return ordered
+
     def _post(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        url = f"{GEMINI_API_BASE}/{self.model}:generateContent"
         headers = {
             "Content-Type": "application/json",
             "x-goog-api-key": self.api_key,
         }
 
         last_err: Optional[Exception] = None
-        for attempt in range(self.max_retries):
-            try:
-                resp = self._client.post(url, headers=headers, json=payload)
-                if resp.status_code == 200:
-                    return resp.json()
-                if resp.status_code in {429, 500, 502, 503, 504}:
+        for model_name in self._candidate_models():
+            url = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+            for attempt in range(self.max_retries):
+                try:
+                    resp = self._client.post(url, headers=headers, json=payload)
+                    if resp.status_code == 200:
+                        self.model = model_name
+                        return resp.json()
+                    body = resp.text[:800]
+                    if resp.status_code == 429:
+                        last_err = RuntimeError(f"Gemini HTTP 429 ({model_name}): {body}")
+                        # Daily quota exhaustion -> immediately try next fallback model
+                        if "PerDay" in body or "GenerateRequestsPerDay" in body:
+                            break
+                        delay_match = RETRY_DELAY_RE.search(body)
+                        wait_s = float(delay_match.group(1)) + 1.0 if delay_match else min(3.0 * (2**attempt), 35.0)
+                        wait_s = min(wait_s, 65.0)
+                        time.sleep(wait_s)
+                        continue
+                    if resp.status_code in {500, 502, 503, 504}:
+                        wait_s = min(2.0 * (2**attempt), 20.0)
+                        time.sleep(wait_s)
+                        last_err = RuntimeError(f"Gemini HTTP {resp.status_code} ({model_name}): {body}")
+                        continue
+                    if resp.status_code == 404:
+                        last_err = RuntimeError(f"Gemini HTTP 404 ({model_name}): {body}")
+                        break
+                    raise RuntimeError(f"Gemini HTTP {resp.status_code} ({model_name}): {body}")
+                except httpx.HTTPError as exc:
+                    last_err = exc
                     wait_s = min(2.0 * (2**attempt), 20.0)
                     time.sleep(wait_s)
-                    last_err = RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:300]}")
-                    continue
-                raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:500]}")
-            except httpx.HTTPError as exc:
-                last_err = exc
-                wait_s = min(2.0 * (2**attempt), 20.0)
-                time.sleep(wait_s)
 
-        raise RuntimeError(f"Gemini request failed after {self.max_retries} attempts: {last_err}")
+        raise RuntimeError(f"Gemini request failed across candidate models: {last_err}")
 
     @staticmethod
     def _extract_text(data: Dict[str, Any]) -> str:
